@@ -6,7 +6,9 @@
   <title>Facial Emotion Detection</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="vendor/tf.min.js"></script>
+  <script defer src="vendor/tf-backend-wasm.min.js"></script>
   <script defer src="vendor/blazeface.min.umd.js"></script>
+  <script defer src="vision.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -48,7 +50,7 @@
     </section>
   </main>
   <p role="status" id="status">Preparing the face detector and expression model…</p>
-  <footer>These scores describe visual expressions. They can be wrong and cannot tell you how someone feels.
+  <footer>Models: FER-2013 CNN + mini-XCEPTION. Scores describe visual expressions and cannot tell you how someone feels.
     <span id="credit" hidden> Sample photo by NASA.</span>
   </footer>
 </body>

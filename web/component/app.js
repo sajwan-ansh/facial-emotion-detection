@@ -3,7 +3,13 @@ const $ = selector => document.querySelector(selector);
 const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
 const frame = document.createElement("canvas");
 const camera = $("#camera"), statusLine = $("#status");
-let settings, classifier, detector, generation = 0, previous = null, busy = false;
+const scan = document.createElement("canvas");
+scan.width = scan.height = 128;
+const scanCtx = scan.getContext("2d", {willReadFrequently: true});
+const crop = document.createElement("canvas");
+crop.width = crop.height = 128;
+const cropCtx = crop.getContext("2d", {willReadFrequently: true});
+let settings, classifier, mini, detector, generation = 0, previous = null, busy = false;
 
 function notify(type, data) {
   parent.postMessage({ isStreamlitMessage: true, type: "streamlit:" + type, ...data }, "*");
@@ -35,11 +41,17 @@ async function initialize() {
     $("#scores").append(row);
   }
   try {
-    // Use the same backend on devices with and without hardware acceleration.
-    await tf.setBackend("cpu");
+    try {
+      tf.wasm.setWasmPaths(new URL("vendor/", document.baseURI).href);
+      tf.wasm.setThreadsCount(1);
+      if (!await tf.setBackend("wasm")) throw new Error("WebAssembly unavailable");
+    } catch {
+      await tf.setBackend("cpu");
+    }
     await tf.ready();
-    [classifier, detector] = await Promise.all([
+    [classifier, mini, detector] = await Promise.all([
       tf.loadLayersModel("expression/model.json"),
+      tf.loadLayersModel("mini/model.json"),
       blazeface.load({modelUrl: "detector/model.json", maxFaces: 6})
     ]);
     document.querySelectorAll("button").forEach(button => button.disabled = false);
@@ -57,7 +69,8 @@ function display(scores, waiting = "Waiting for a face") {
   $("#prediction").textContent = !scores ? waiting :
     best < settings.threshold ? "Uncertain" : settings.labels[scores.indexOf(best)];
   $("#detail").textContent = scores ?
-    "Top score " + Math.round(best * 100) + "% · threshold " + Math.round(settings.threshold * 100) + "%" :
+    (best < settings.threshold ? "Closest match: " + settings.labels[scores.indexOf(best)] + " · " : "Top score ") +
+      (best * 100).toFixed(1) + "%" :
     "Scores will appear here.";
   document.querySelectorAll(".row").forEach((row, i) => {
     const percent = Math.round((scores?.[i] || 0) * 100) + "%";
@@ -71,12 +84,15 @@ function stop() {
   previous = null;
   video.srcObject?.getTracks().forEach(track => track.stop());
   video.srcObject = null;
+  video.hidden = true;
   camera.querySelector("span").textContent = "Start camera";
   camera.disabled = false;
   $("#source").hidden = $("#credit").hidden = canvas.hidden = true;
   $("#empty").hidden = false;
   $("#prompt").textContent = "Choose a camera or photo";
   canvas.width = frame.width = 1;
+  cropCtx.clearRect(0, 0, 128, 128);
+  scanCtx.clearRect(0, 0, 128, 128);
   display(null);
   statusLine.textContent = "Camera off.";
   return generation;
@@ -86,29 +102,40 @@ function capture(source, live) {
   const w = source.videoWidth || source.naturalWidth;
   const h = source.videoHeight || source.naturalHeight;
   const scale = Math.min(1, (live ? 640 : 1200) / Math.max(w, h));
-  frame.width = Math.max(1, Math.round(w * scale));
-  frame.height = Math.max(1, Math.round(h * scale));
+  const width = Math.max(1, Math.round(w * scale));
+  const height = Math.max(1, Math.round(h * scale));
+  if (width !== frame.width) frame.width = width;
+  if (height !== frame.height) frame.height = height;
   const context = frame.getContext("2d", {willReadFrequently: true});
-  if (live) context.setTransform(-1, 0, 0, 1, frame.width, 0);
+  context.setTransform(live ? -1 : 1, 0, 0, 1, live ? frame.width : 0, 0);
+  context.clearRect(0, 0, frame.width, frame.height);
   context.drawImage(source, 0, 0, frame.width, frame.height);
 }
 
-function square(face) {
-  const [x, y] = face.topLeft, [right, bottom] = face.bottomRight;
-  const size = Math.min(frame.width, frame.height, Math.round(Math.max(right-x, bottom-y)));
-  return {
-    left: Math.max(0, Math.min(frame.width-size, Math.round((x+right-size)/2))),
-    top: Math.max(0, Math.min(frame.height-size, Math.round((y+bottom-size)/2))),
-    size
-  };
+async function detect(live, id) {
+  const {width, height} = frame;
+  for (const area of searchAreas(width, height, live)) {
+    const scale = 128 / area.side;
+    scanCtx.fillStyle = "#808080";
+    scanCtx.fillRect(0, 0, 128, 128);
+    scanCtx.imageSmoothingQuality = "high";
+    scanCtx.drawImage(frame, -area.x*scale, -area.y*scale, width*scale, height*scale);
+    const faces = await detector.estimateFaces(scan);
+    if (id !== generation) return [];
+    const boxes = faces.map(face => faceBox(face, area, width, height)).filter(Boolean);
+    if (boxes.length) return boxes.sort((a, b) => b.size - a.size);
+  }
+  return [];
 }
 
 function classify({left, top, size}) {
   return tf.tidy(() => {
-    const crop = tf.browser.fromPixels(frame).slice([top, left, 0], [size, size, 3]);
-    const gray = tf.image.resizeBilinear(crop, [48, 48], false, true)
-      .mul([0.299, 0.587, 0.114]).sum(2).div(255).reshape([1, 48, 48, 1]);
-    return classifier.predict(gray);
+    cropCtx.clearRect(0, 0, 128, 128);
+    cropCtx.imageSmoothingQuality = "high";
+    cropCtx.drawImage(frame, left, top, size, size, 0, 0, 128, 128);
+    const gray = tf.browser.fromPixels(crop).mul([0.299, 0.587, 0.114])
+      .sum(2).reshape([1, 128, 128, 1]);
+    return expressionScores(tf, classifier, mini, gray);
   });
 }
 
@@ -120,27 +147,29 @@ async function analyze(source, title, id) {
     return;
   }
   busy = true;
+  const started = performance.now();
   try {
     capture(source, live);
-    const faces = await detector.estimateFaces(frame);
+    const faces = await detect(live, id);
     if (id !== generation) return;
-    const box = faces.map(square).sort((a, b) => b.size - a.size)[0];
+    const box = faces[0];
     let scores;
     if (box?.size > 1) {
       const prediction = classify(box);
       try { scores = Array.from(await prediction.data()); }
       finally { prediction.dispose(); }
       if (id !== generation) return;
-      if (live && previous && Math.hypot(box.left - previous.left, box.top - previous.top) < box.size / 2) {
+      if (live && previous && Math.hypot(box.left - previous.left, box.top - previous.top) < box.size / 3) {
         scores = scores.map((p, i) => settings.alpha * p + (1-settings.alpha) * previous.scores[i]);
       }
       previous = { ...box, scores };
     } else {
       previous = null;
     }
-    canvas.width = frame.width;
-    canvas.height = frame.height;
-    ctx.drawImage(frame, 0, 0);
+    if (canvas.width !== frame.width) canvas.width = frame.width;
+    if (canvas.height !== frame.height) canvas.height = frame.height;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!live) ctx.drawImage(frame, 0, 0);
     if (scores) {
       ctx.strokeStyle = "#52ffce";
       ctx.lineWidth = Math.max(2, frame.width / 180);
@@ -153,7 +182,7 @@ async function analyze(source, title, id) {
     statusLine.textContent = !scores ? "Try a closer, front-facing photo with even lighting." :
       faces.length > 1 ? "Multiple faces detected. Scores refer to the largest face, outlined in green." :
       "Scores refer to the face outlined in green.";
-    if (live) setTimeout(() => analyze(video, title, id), 65);
+    if (live) setTimeout(() => analyze(video, title, id), Math.max(12, 80 - (performance.now()-started)));
   } catch (error) {
     if (id === generation) {
       console.error(error);
@@ -177,6 +206,8 @@ camera.onclick = async () => {
     stream.getVideoTracks()[0].onended = () => { if (id === generation) stop(); };
     await video.play();
     if (id !== generation) return;
+    video.hidden = false;
+    $("#empty").hidden = true;
     camera.disabled = false;
     camera.querySelector("span").textContent = "Stop camera";
     statusLine.textContent = "Finding a face…";

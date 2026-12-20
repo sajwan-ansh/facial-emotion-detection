@@ -27,7 +27,8 @@ section { border-radius: 18px; overflow: hidden }
   background: radial-gradient(ellipse at center, #1a404a, #0c202a);
   position: relative; display: grid; place-items: center; min-height: 360px;
 }
-canvas { position: absolute; width: 100%; height: 100%; object-fit: contain }
+canvas, video { position: absolute; width: 100%; height: 100%; object-fit: contain }
+video { transform: scaleX(-1) }
 #empty { text-align: center; color: #def4f2; font-size: 15px }
 #empty svg { display: block; width: 84px; height: 84px; stroke-width: 3; color: #6debd2; margin: 0 auto 20px }
 #source { position: absolute; top: 14px; left: 14px; padding: 5px 10px; background: #10232de0; border-radius: 6px; color: white; font-size: 12px }
@@ -42,7 +43,7 @@ canvas { position: absolute; width: 100%; height: 100%; object-fit: contain }
 footer { border-top: 1px solid var(--line); padding: 14px 0 6px; font-size: 13px; color: var(--muted) }
 @media (max-width: 700px) {
   main { grid-template-columns: 1fr; gap: 12px }
-  .preview { min-height: 0; aspect-ratio: 4/3 }
+  .preview { min-height: 0; aspect-ratio: 4/3; max-height: 360px; width: 100% }
   .results { padding: 18px }
   #scores { margin-top: 16px; gap: 7px }
   nav { gap: 6px; margin: 15px 0 12px }

@@ -4,7 +4,35 @@ A modular facial emotion recognition system built with TensorFlow/Keras and Open
 
 > **Important:** This project predicts visual expression patterns from faces. It does not reliably determine a person's internal emotional state, intent, or mental health.
 
-## Highlights
+## Streamlit demo
+
+Install the web dependencies and run the app from the repository root.
+
+```bash
+python -m pip install -r web/requirements.txt
+python -m streamlit run web/streamlit_app.py
+```
+
+For Community Cloud, select `main` and `web/streamlit_app.py`. Choose **Try sample**, **Open photo**, or **Start camera**. Camera access requires HTTPS or localhost. Photos and video frames stay in the browser.
+
+The browser uses BlazeFace and preserves the aspect ratio of the frame. It searches a closer view if the first pass fails. The green box shows which face is being classified. The camera preview runs independently of the prediction loop.
+
+The web classifier combines the project's original 48×48 CNN (10%) with pretrained [mini-XCEPTION](https://github.com/oarriaga/face_classification) (90%). It averages mini-XCEPTION scores from a 64×64 crop and its mirror. The mixture was chosen on FER-2013 PublicTest using log loss. Both models follow the same seven-label order. The desktop training and evaluation scripts below use a separate CNN architecture.
+
+### Expression benchmark
+
+Measured on the 3,589 already-cropped FER-2013 PrivateTest images, using a 45% threshold in both versions.
+
+| Web classifier | Top-1 accuracy | Predictions marked uncertain | Accuracy among accepted predictions |
+| --- | ---: | ---: | ---: |
+| Original CNN | 43.5% | 54.5% | 59.4% |
+| Combined models | 67.2% | 20.5% | 74.8% |
+
+Top-1 accuracy counts the highest-scoring label on every image before thresholding. These results exclude face detection, camera quality and temporal smoothing. The external checkpoint's training data may overlap FER-2013. Real-world performance can differ.
+
+Run `node --test tests/vision.test.js` with Node.js 20+ to check crop coordinates, model loading and tensor cleanup.
+
+## Desktop pipeline
 
 - Regularized CNN with global average pooling
 - Label smoothing for noisy FER-2013 labels
@@ -160,9 +188,9 @@ A future accuracy-focused version should benchmark a modern face detector, face 
 
 ## Reproducibility
 
-The repository does **not** commit the FER-2013 dataset or trained model weights. This keeps the Git history lightweight and avoids redistributing dataset contents without checking their terms.
+The FER-2013 dataset, training checkpoints and optimizer state are excluded from Git. The web demo includes inference weights in `web/component`. The original Sequential Keras 2 checkpoint can be exported with `python tools/export_web.py models/emotion_model.h5`.
 
-For a portfolio/demo release, a trained checkpoint can be distributed separately through GitHub Releases, Git LFS, or another model registry after checking the relevant dataset/model terms.
+The additional [mini-XCEPTION checkpoint](https://github.com/oarriaga/face_classification/blob/master/trained_models/emotion_models/fer2013_mini_XCEPTION.102-0.66.hdf5) was converted to TensorFlow.js format with its float32 weights preserved. Its [MIT license](web/component/mini/LICENSE) is included. TensorFlow.js and its WebAssembly backend (4.22.0), BlazeFace (0.1.0) and the [BlazeFace model](https://www.kaggle.com/models/tensorflow/blazeface/tfJs/default/1) are bundled under [Apache 2.0](web/component/vendor/LICENSE). The [sample portrait](https://flic.kr/p/r9qvLn) is from NASA via scikit-image.
 
 ## License
 
