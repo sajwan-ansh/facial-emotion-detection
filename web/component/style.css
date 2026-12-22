@@ -35,7 +35,7 @@ video { transform: scaleX(-1) }
 .results { padding: 24px; border: 1px solid var(--line); background: var(--panel) }
 #detail, #status { font-size: 14px }
 #scores { display: grid; gap: 12px; margin-top: 24px }
-.row { display: grid; grid-template-columns: 70px 1fr 43px; gap: 10px; align-items: center; font-size: 14px }
+.row { display: grid; grid-template-columns: 70px 1fr 57px; gap: 10px; align-items: center; font-size: 14px }
 .row b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 550 }
 .track { background: var(--line); border-radius: 6px; overflow: hidden; height: 8px }
 .bar { background: var(--accent); height: 100%; transition: width .14s }
