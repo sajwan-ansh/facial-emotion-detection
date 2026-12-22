@@ -1,35 +1,43 @@
-"""Export a Sequential Keras 2 HDF5 checkpoint for TensorFlow.js inference."""
+"""Export this project's Keras 2.15 classifier to TensorFlow.js layers format."""
 
 import argparse
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-import h5py
 import numpy as np
+import tensorflow as tf
 
 
 def export(checkpoint, destination):
-    destination.mkdir(parents=True, exist_ok=True)
-    with h5py.File(checkpoint, "r") as model:
-        topology = json.loads(model.attrs["model_config"])
-        layers = topology["config"]["layers"]
-        if (topology["class_name"] != "Sequential"
-                or layers[0]["config"]["batch_input_shape"] != [None, 48, 48, 1]
-                or layers[-1]["config"]["units"] != 7):
-            raise ValueError("Expected a 48×48 grayscale Sequential classifier with 7 outputs")
+    model = tf.keras.models.load_model(checkpoint, compile=False)
+    if (model.input_shape != (None, 48, 48, 1)
+            or model.output_shape != (None, 7)
+            or model.layers[-1].get_config().get("activation") != "softmax"):
+        raise ValueError("Expected a 48×48 grayscale single-input classifier with seven softmax outputs")
 
+    topology = json.loads(model.to_json())
+    if topology["class_name"] == "Functional":
+        # TF.js Layers uses the legacy Keras graph-model class name.
+        topology["class_name"] = "Model"
+    if topology["class_name"] not in {"Sequential", "Model"}:
+        raise ValueError("Expected a Sequential or Functional Keras model")
+
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination) as temp:
+        stage = Path(temp)
         weights = []
-        with (destination / "weights.bin").open("wb") as out:
-            for layer in layers:
-                if layer["class_name"] == "InputLayer":
-                    continue
-                group = model["model_weights"][layer["config"]["name"]]
-                for name in group.attrs["weight_names"]:
-                    values = np.asarray(group[name], dtype="<f4")
-                    if not np.isfinite(values).all():
-                        raise ValueError(f"Non-finite weight in {name}")
-                    weights.append({"name": name.removesuffix(":0"),
-                                    "shape": values.shape, "dtype": "float32"})
+        seen_names = set()
+        with (stage / "weights.bin").open("wb") as out:
+            for layer in model.layers:
+                for variable in layer.weights:
+                    name = f"{layer.name}/{variable.name.rsplit('/', 1)[-1].removesuffix(':0')}"
+                    values = np.asarray(variable.numpy(), dtype="<f4")
+                    if name in seen_names or not np.isfinite(values).all():
+                        raise ValueError(f"Duplicate or non-finite weight: {name}")
+                    seen_names.add(name)
+                    weights.append({"name": name, "shape": list(values.shape), "dtype": "float32"})
                     out.write(values.tobytes())
 
         manifest = {
@@ -37,12 +45,15 @@ def export(checkpoint, destination):
             "modelTopology": {"model_config": topology},
             "weightsManifest": [{"paths": ["weights.bin"], "weights": weights}],
         }
-        (destination / "model.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        (stage / "model.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        (stage / "weights.bin").replace(destination / "weights.bin")
+        (stage / "model.json").replace(destination / "model.json")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("checkpoint", type=Path, nargs="?", default=Path("models/emotion_model.keras"))
     parser.add_argument("--output", type=Path, default=Path("web/component/expression"))
     args = parser.parse_args()
     export(args.checkpoint, args.output)
+    print(f"Exported {args.checkpoint} to {args.output}")

@@ -15,8 +15,8 @@ class HaarFaceDetector:
 
     def detect(self, frame):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
+        detector_gray = cv2.equalizeHist(gray)
         faces = self.detector.detectMultiScale(
-            gray, scaleFactor=self.scale_factor, minNeighbors=self.min_neighbors, minSize=self.min_size
+            detector_gray, scaleFactor=self.scale_factor, minNeighbors=self.min_neighbors, minSize=self.min_size
         )
         return faces, gray
