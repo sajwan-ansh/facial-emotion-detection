@@ -49,3 +49,14 @@ node tools/benchmark_web.js data/fer2013.csv PrivateTest
 The Python sweep reconstructs the existing weights from the manifests for CPU acceleration. Direct browser/Node inference uses the same crop, resize, normalization and averaging rules. The model and data fingerprints are recorded with results. The pretrained checkpoint's original data membership is not proved independent of FER-2013; this is a controlled before/after benchmark on cropped faces, not independent external validation.
 
 The browser subsequently added eye-landmark roll correction and adaptive smoothing for video/photo crops. These changes preserve the cropped-image classifier benchmark but are not a new independently measured real-world accuracy result.
+
+### Camera lighting quality
+
+The camera/photo interface now checks local contrast in the inner face box and
+the proportion of bright pixels outside it. It suspends expression inference
+when a low-contrast face appears against a bright background, or when local
+contrast is extremely low, and resumes automatically when the input improves.
+No probability or class label is reweighted. The thresholds are conservative
+heuristics (not measured end-to-end accuracy or calibrated image-quality
+scores); the crop-only FER-2013 benchmark is unchanged. They may reject usable
+frames or miss other lighting problems. The browser does not upload the image.
