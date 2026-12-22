@@ -8,7 +8,7 @@ import streamlit.components.v1 as components
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from src.config import DEFAULT_MIN_CONFIDENCE, DEFAULT_SMOOTHING_ALPHA, EMOTIONS
+from src.config import DEFAULT_SMOOTHING_ALPHA, EMOTIONS
 
 st.set_page_config(page_title="Facial Emotion Detection", page_icon="📷", layout="wide")
 st.markdown("""
@@ -17,5 +17,5 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 viewer = components.declare_component("expression_viewer", path=str(HERE / "component"))
-viewer(labels=EMOTIONS, threshold=DEFAULT_MIN_CONFIDENCE,
+viewer(labels=EMOTIONS,
        alpha=DEFAULT_SMOOTHING_ALPHA, key="viewer")

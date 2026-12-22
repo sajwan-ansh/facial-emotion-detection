@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const tf = require("../web/component/vendor/tf.min.js");
-const {expressionScores, expressionComponents, boxIoU, searchAreas, faceBox} = require("../web/component/vision.js");
+const {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox} = require("../web/component/vision.js");
 
 const {loadWebModel} = require("../tools/load_web_model");
 const {benchmark} = require("../tools/benchmark_web");
@@ -30,7 +30,7 @@ test("portrait crops stay inside the image at the edges", () => {
 
 test("both exported models produce seven finite scores without leaking tensors", async () => {
   const original = await load("expression");
-  const mini = await load("mini");
+  const mini = await load(EXPRESSION_CONFIG.miniFolder);
   const gray = tf.randomUniform([1, 128, 128, 1], 0, 255, "float32", 42);
   const count = tf.memory().numTensors;
   const scores = expressionScores(tf, original, mini, gray);
@@ -53,7 +53,7 @@ test("box IoU requires real overlap and rejects a large size change", () => {
 });
 
 test("batch inference matches individual browser predictions", async () => {
-  const original = await load("expression"), mini = await load("mini");
+  const original = await load("expression"), mini = await load(EXPRESSION_CONFIG.miniFolder);
   const gray = tf.randomUniform([2, 48, 48, 1], 0, 255, "float32", 2);
   const count = tf.memory().numTensors;
   const components = expressionComponents(tf, original, mini, gray);
@@ -82,4 +82,23 @@ test("benchmark uses only the requested split and reports all three models", asy
       assert.equal(metrics.confusionMatrix[1].reduce((a,b) => a+b,0), 1);
     }
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+});
+
+test("validation-selected ensemble matches explicit crop and flip calculation", async () => {
+  const original = await load("expression"), mini = await load(EXPRESSION_CONFIG.miniFolder);
+  const gray = tf.randomUniform([1,48,48,1], 0, 255, "float32", 17);
+  const selected = expressionScores(tf, original, mini, gray);
+  const expected = tf.tidy(() => {
+    const resized = tf.image.resizeBilinear(gray, [64,64], false, true).div(127.5).sub(1);
+    const crop = gray.slice([0,2,2,0],[1,44,44,1]);
+    const adjusted = tf.image.resizeBilinear(crop, [64,64], false, true).div(127.5).sub(1);
+    const raw = gray.div(255);
+    const avg = (model, x) => model.predict(x).add(model.predict(x.reverse(2))).div(2);
+    const p = avg(mini,resized).add(avg(mini,adjusted)).mul(0.45).add(avg(original,raw).mul(0.1));
+    return p.div(p.sum(1,true));
+  });
+  const a = Array.from(await selected.data()), b = Array.from(await expected.data());
+  assert.ok(a.every((v,i) => Math.abs(v-b[i])<1e-5));
+  tf.dispose([gray, selected, expected]);
+  original.dispose(); mini.dispose();
 });
