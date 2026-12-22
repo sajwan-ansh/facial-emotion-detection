@@ -76,9 +76,9 @@ function display(scores, waiting = "Waiting for a face") {
       (best * 100).toFixed(1) + "%" :
     "Scores will appear here.";
   document.querySelectorAll(".row").forEach((row, i) => {
-    const percent = Math.round((scores?.[i] || 0) * 100) + "%";
-    row.querySelector("b").textContent = scores ? percent : "—";
-    row.querySelector(".bar").style.width = percent;
+    const score = scores?.[i] || 0;
+    row.querySelector("b").textContent = scores ? formatExpressionScore(score) : "—";
+    row.querySelector(".bar").style.width = (score * 100) + "%";
   });
 }
 
@@ -125,17 +125,35 @@ async function detect(live, id) {
     scanCtx.drawImage(frame, -area.x*scale, -area.y*scale, width*scale, height*scale);
     const faces = await detector.estimateFaces(scan);
     if (id !== generation) return [];
-    const boxes = faces.map(face => faceBox(face, area, width, height)).filter(Boolean);
+    const boxes = faces.flatMap(face => {
+      const box = faceBox(face, area, width, height);
+      return box ? [{...box, ...facePose(face, area, box)}] : [];
+    });
     if (boxes.length) return boxes.sort((a, b) => b.size - a.size);
   }
   return [];
 }
 
-function classify({left, top, size}) {
+function classify({left, top, size, angle = 0, expansion = 1}) {
   return tf.tidy(() => {
-    cropCtx.clearRect(0, 0, 128, 128);
-    cropCtx.imageSmoothingQuality = "high";
-    cropCtx.drawImage(frame, left, top, size, size, 0, 0, 128, 128);
+    cropCtx.save();
+    try {
+      cropCtx.fillStyle = "#808080";
+      cropCtx.fillRect(0, 0, 128, 128);
+      cropCtx.imageSmoothingQuality = "high";
+      if (angle === 0 && expansion === 1) {
+        cropCtx.drawImage(frame, left, top, size, size, 0, 0, 128, 128);
+      } else {
+        const scale = 128 / (size * expansion);
+        cropCtx.translate(64, 64);
+        cropCtx.scale(scale, scale);
+        cropCtx.rotate(-angle);
+        cropCtx.translate(-(left + size/2), -(top + size/2));
+        cropCtx.drawImage(frame, 0, 0);
+      }
+    } finally {
+      cropCtx.restore();
+    }
     const gray = tf.browser.fromPixels(crop).mul([0.299, 0.587, 0.114])
       .sum(2).reshape([1, 128, 128, 1]);
     return expressionScores(tf, classifier, mini, gray);
@@ -162,10 +180,12 @@ async function analyze(source, title, id) {
       try { scores = Array.from(await prediction.data()); }
       finally { prediction.dispose(); }
       if (id !== generation) return;
-      if (live && previous && boxIoU(box, previous) >= 0.3) {
-        scores = scores.map((p, i) => settings.alpha * p + (1-settings.alpha) * previous.scores[i]);
+      if (live && previous && boxIoU(box, previous) >= 0.3 &&
+          Math.abs(box.angle - previous.angle) < Math.PI/18) {
+        const alpha = elapsedSmoothingAlpha(settings.alpha, started - previous.time);
+        scores = scores.map((p, i) => alpha * p + (1-alpha) * previous.scores[i]);
       }
-      previous = { ...box, scores };
+      previous = { ...box, scores, time: started };
     } else {
       previous = null;
     }

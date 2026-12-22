@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const tf = require("../web/component/vendor/tf.min.js");
-const {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox} = require("../web/component/vision.js");
+const {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox, facePose, formatExpressionScore, elapsedSmoothingAlpha} = require("../web/component/vision.js");
 
 const {loadWebModel} = require("../tools/load_web_model");
 const {benchmark} = require("../tools/benchmark_web");
@@ -101,4 +101,28 @@ test("validation-selected ensemble matches explicit crop and flip calculation", 
   assert.ok(a.every((v,i) => Math.abs(v-b[i])<1e-5));
   tf.dispose([gray, selected, expected]);
   original.dispose(); mini.dispose();
+});
+
+
+test("eye landmarks deskew tilted faces and preserve straightforward crops", () => {
+  const area = {x:0,y:0,side:128}, box = {left:20,top:20,size:90};
+  assert.deepEqual(facePose({landmarks:[[45,44],[80,44]]}, area, box), {angle:0, expansion:1});
+  const angle = Math.atan2(11,35);
+  const pose = facePose({landmarks:[[80,55],[45,44]]}, area, box);
+  assert.ok(Math.abs(pose.angle-angle)<1e-10);
+  assert.equal(pose.expansion,1.2);
+  assert.deepEqual(facePose({landmarks:[[45,44],[46,44]]}, area, box), {angle:0,expansion:1});
+  assert.deepEqual(facePose({},area,box), {angle:0,expansion:1});
+});
+
+test("tiny nonzero scores stay distinguishable from exact zero", () => {
+  assert.equal(formatExpressionScore(0),"0.0%");
+  assert.equal(formatExpressionScore(0.0001),"<0.1%");
+  assert.equal(formatExpressionScore(0.004),"0.4%");
+  assert.equal(formatExpressionScore(0.703),"70.3%");
+});
+
+test("slower camera inference does not hold stale scores for several seconds", () => {
+  assert.ok(Math.abs(elapsedSmoothingAlpha(.35,80)-.35)<1e-12);
+  assert.ok(elapsedSmoothingAlpha(.35,500)>.9);
 });

@@ -15,7 +15,7 @@ python -m streamlit run web/streamlit_app.py
 
 For Community Cloud, select `main` and `web/streamlit_app.py`. Choose **Try sample**, **Open photo**, or **Start camera**. Camera access requires HTTPS or localhost. Photos and video frames stay in the browser.
 
-The browser uses BlazeFace and preserves the aspect ratio of the frame. It searches a closer view if the first pass fails. The green box shows which face is being classified. The camera preview runs independently of the prediction loop.
+The browser uses BlazeFace and preserves the aspect ratio of the frame. It searches a closer view if the first pass fails. The green box shows which face is being classified. The camera preview runs independently of the prediction loop. Reliable eye landmarks are used to correct moderate head tilt, with extra crop margin for rotated faces; near-frontal crops remain unchanged. Camera smoothing adapts to elapsed time to avoid holding stale predictions on slower devices. Scores below 0.1% are shown as such rather than rounded to zero.
 
 The web classifier combines a 48×48 custom CNN (10%) with pretrained [mini-XCEPTION](https://github.com/oarriaga/face_classification) (90%). The custom CNN uses the original crop and its mirror. Mini-XCEPTION uses the original crop, a mildly zoomed-in crop (4% removed from each edge), and both mirrored versions. The web app averages these predictions and labels scores below 44% as uncertain. The desktop pipeline remains separate.
 

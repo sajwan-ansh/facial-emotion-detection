@@ -85,4 +85,37 @@ function faceBox(face, area, width, height) {
   };
 }
 
-if (typeof module !== "undefined") module.exports = {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox};
+
+// BlazeFace's first two landmarks are the eyes. Map them back to the input
+// frame before estimating in-plane roll; sort by x for mirrored camera frames.
+function facePose(face, area, box) {
+  const straight = {angle: 0, expansion: 1};
+  if (!Array.isArray(face.landmarks) || face.landmarks.length < 2) return straight;
+  const eyes = face.landmarks.slice(0, 2);
+  if (eyes.some(e => !Array.isArray(e) || e.length < 2 || !e.slice(0, 2).every(Number.isFinite))) return straight;
+  const scale = area.side / 128;
+  const [left, right] = eyes.map(([x,y]) => [area.x+x*scale, area.y+y*scale])
+    .sort((a,b) => a[0]-b[0]);
+  const dx = right[0]-left[0], dy = right[1]-left[1];
+  const distance = Math.hypot(dx,dy);
+  // Reject unreliable or implausible landmark pairs; retain the original crop.
+  if (distance < 0.15*box.size || distance > 0.85*box.size || dx <= 0) return straight;
+  const angle = Math.atan2(dy,dx), magnitude = Math.abs(angle);
+  if (magnitude < Math.PI/36 || magnitude > Math.PI/4) return straight;
+  // Near-frontal faces keep their original crop. Rotated faces get up to 20%
+  // extra margin so deskewing doesn't cut off eyebrows, cheeks or jaw.
+  return {angle, expansion: 1 + Math.min(0.2, (magnitude-Math.PI/36)/(Math.PI/18)*0.2)};
+}
+
+function formatExpressionScore(score) {
+  const percent = score * 100;
+  if (percent > 0 && percent < 0.1) return "<0.1%";
+  return percent.toFixed(1) + "%";
+}
+
+// Maintain the 80 ms reference smoothing rate even on slower devices.
+function elapsedSmoothingAlpha(alpha, elapsedMs) {
+  return 1 - Math.pow(1-alpha, Math.max(1, elapsedMs/80));
+}
+
+if (typeof module !== "undefined") module.exports = {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox, facePose, formatExpressionScore, elapsedSmoothingAlpha};
