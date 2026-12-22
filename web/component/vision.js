@@ -118,4 +118,34 @@ function elapsedSmoothingAlpha(alpha, elapsedMs) {
   return 1 - Math.pow(1-alpha, Math.max(1, elapsedMs/80));
 }
 
-if (typeof module !== "undefined") module.exports = {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox, facePose, formatExpressionScore, elapsedSmoothingAlpha};
+// Input-quality heuristic, not a classifier or a skin-tone test. Compare a
+// face's local contrast against the bright surroundings; ignore the outer
+// face border, which can contain hair, clothing, or a display overlay.
+function faceLighting(rgba, width, height, box) {
+  let count = 0, sum = 0, squares = 0, background = 0, bright = 0;
+  const margin = box.size * 0.1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const value = rgba[i] * 0.299 + rgba[i+1] * 0.587 + rgba[i+2] * 0.114;
+      if (x >= box.left + margin && x < box.left + box.size - margin &&
+          y >= box.top + margin && y < box.top + box.size - margin) {
+        count++; sum += value; squares += value * value;
+      } else if (x < box.left || x >= box.left + box.size ||
+                 y < box.top || y >= box.top + box.size) {
+        background++;
+        if (value >= 220) bright++;
+      }
+    }
+  }
+  if (count < 16) return null;
+  const mean = sum / count;
+  const contrast = Math.sqrt(Math.max(0, squares / count - mean * mean));
+  if (contrast < 22 && background && bright / background >= 0.1 && 220 - mean > 75) {
+    return "Backlit face — turn toward the light or move away from the bright background.";
+  }
+  if (contrast < 10) return "Very low face contrast — use even lighting and clean the camera lens.";
+  return null;
+}
+
+if (typeof module !== "undefined") module.exports = {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox, facePose, formatExpressionScore, elapsedSmoothingAlpha, faceLighting};

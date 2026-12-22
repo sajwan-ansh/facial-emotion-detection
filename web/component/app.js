@@ -9,6 +9,8 @@ const scanCtx = scan.getContext("2d", {willReadFrequently: true});
 const crop = document.createElement("canvas");
 crop.width = crop.height = 128;
 const cropCtx = crop.getContext("2d", {willReadFrequently: true});
+const quality = document.createElement("canvas");
+const qualityCtx = quality.getContext("2d", {willReadFrequently: true});
 let settings, classifier, mini, detector, generation = 0, previous = null, busy = false;
 
 function notify(type, data) {
@@ -64,14 +66,14 @@ async function initialize() {
   }
 }
 
-function display(scores, waiting = "Waiting for a face") {
+function display(scores, waiting = "Waiting for a face", lighting = null) {
   if (scores && (scores.length !== settings.labels.length || scores.some(p => !Number.isFinite(p) || p < 0))) {
     throw new Error("Invalid model probabilities");
   }
   const best = scores ? Math.max(...scores) : 0;
-  $("#prediction").textContent = !scores ? waiting :
+  $("#prediction").textContent = lighting ? "Improve lighting" : !scores ? waiting :
     best < EXPRESSION_CONFIG.threshold ? "Uncertain" : settings.labels[scores.indexOf(best)];
-  $("#detail").textContent = scores ?
+  $("#detail").textContent = lighting ? "Prediction paused until facial details are clearer." : scores ?
     (best < EXPRESSION_CONFIG.threshold ? "Closest match: " + settings.labels[scores.indexOf(best)] + " · " : "Top score ") +
       (best * 100).toFixed(1) + "%" :
     "Scores will appear here.";
@@ -94,6 +96,7 @@ function stop() {
   $("#empty").hidden = false;
   $("#prompt").textContent = "Choose a camera or photo";
   canvas.width = frame.width = 1;
+  qualityCtx.clearRect(0, 0, quality.width, quality.height);
   cropCtx.clearRect(0, 0, 128, 128);
   scanCtx.clearRect(0, 0, 128, 128);
   display(null);
@@ -132,6 +135,17 @@ async function detect(live, id) {
     if (boxes.length) return boxes.sort((a, b) => b.size - a.size);
   }
   return [];
+}
+
+function checkLighting(box) {
+  const scale = Math.min(1, 128 / Math.max(frame.width, frame.height));
+  const width = Math.max(1, Math.round(frame.width * scale));
+  const height = Math.max(1, Math.round(frame.height * scale));
+  if (quality.width !== width) quality.width = width;
+  if (quality.height !== height) quality.height = height;
+  qualityCtx.drawImage(frame, 0, 0, width, height);
+  return faceLighting(qualityCtx.getImageData(0, 0, width, height).data, width, height,
+    {left: box.left * scale, top: box.top * scale, size: box.size * scale});
 }
 
 function classify({left, top, size, angle = 0, expansion = 1}) {
@@ -175,7 +189,8 @@ async function analyze(source, title, id) {
     if (id !== generation) return;
     const box = faces[0];
     let scores;
-    if (box?.size > 1) {
+    const lighting = box?.size > 1 ? checkLighting(box) : null;
+    if (box?.size > 1 && !lighting) {
       const prediction = classify(box);
       try { scores = Array.from(await prediction.data()); }
       finally { prediction.dispose(); }
@@ -193,18 +208,18 @@ async function analyze(source, title, id) {
     if (canvas.height !== frame.height) canvas.height = frame.height;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (!live) ctx.drawImage(frame, 0, 0);
-    if (scores) {
-      ctx.strokeStyle = "#52ffce";
+    if (scores || lighting) {
+      ctx.strokeStyle = lighting ? "#f8b84e" : "#52ffce";
       ctx.lineWidth = Math.max(2, frame.width / 180);
       ctx.strokeRect(box.left, box.top, box.size, box.size);
     }
     $("#empty").hidden = true;
     canvas.hidden = $("#source").hidden = false;
     $("#source").textContent = title;
-    display(scores, "No face detected");
-    statusLine.textContent = !scores ? "Try a closer, front-facing photo with even lighting." :
+    display(scores, "No face detected", lighting);
+    statusLine.textContent = lighting || (!scores ? "Try a closer, front-facing photo with even lighting." :
       faces.length > 1 ? "Multiple faces detected. Scores refer to the largest face, outlined in green." :
-      "Scores refer to the face outlined in green.";
+      "Scores refer to the face outlined in green.");
     if (live) setTimeout(() => analyze(video, title, id), Math.max(12, 80 - (performance.now()-started)));
   } catch (error) {
     if (id === generation) {

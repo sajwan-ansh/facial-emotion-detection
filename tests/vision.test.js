@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const tf = require("../web/component/vendor/tf.min.js");
-const {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox, facePose, formatExpressionScore, elapsedSmoothingAlpha} = require("../web/component/vision.js");
+const {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox, facePose, formatExpressionScore, elapsedSmoothingAlpha, faceLighting} = require("../web/component/vision.js");
 
 const {loadWebModel} = require("../tools/load_web_model");
 const {benchmark} = require("../tools/benchmark_web");
@@ -125,4 +125,25 @@ test("tiny nonzero scores stay distinguishable from exact zero", () => {
 test("slower camera inference does not hold stale scores for several seconds", () => {
   assert.ok(Math.abs(elapsedSmoothingAlpha(.35,80)-.35)<1e-12);
   assert.ok(elapsedSmoothingAlpha(.35,500)>.9);
+});
+
+test("lighting quality rejects a washed-out face against a bright background", () => {
+  const width = 64, height = 48, box = {left:20,top:12,size:24};
+  function frame(faceMean, variation, background) {
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    for (let y=0;y<height;y++) for(let x=0;x<width;x++) {
+      const inside = x>=box.left && x<box.left+box.size && y>=box.top && y<box.top+box.size;
+      const value = inside ? faceMean + (x%2 ? variation : -variation) :
+        (x<16 ? background : 90);
+      const i=(y*width+x)*4;
+      rgba.set([value,value,value,255],i);
+    }
+    return rgba;
+  }
+  assert.match(faceLighting(frame(112,17,232),width,height,box), /Backlit/);
+  assert.equal(faceLighting(frame(80,30,232),width,height,box), null);
+  assert.equal(faceLighting(frame(65,18,100),width,height,box), null);
+  assert.equal(faceLighting(frame(160,18,232),width,height,box), null);
+  assert.match(faceLighting(frame(100,3,100),width,height,box), /low face contrast/);
+  assert.equal(faceLighting(frame(110,30,100),width,height,{left:0,top:0,size:2}), null);
 });
