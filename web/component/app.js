@@ -51,7 +51,7 @@ async function initialize() {
     await tf.ready();
     [classifier, mini, detector] = await Promise.all([
       tf.loadLayersModel("expression/model.json"),
-      tf.loadLayersModel("mini/model.json"),
+      tf.loadLayersModel(EXPRESSION_CONFIG.miniFolder + "/model.json"),
       blazeface.load({modelUrl: "detector/model.json", maxFaces: 6})
     ]);
     document.querySelectorAll("button").forEach(button => button.disabled = false);
@@ -70,9 +70,9 @@ function display(scores, waiting = "Waiting for a face") {
   }
   const best = scores ? Math.max(...scores) : 0;
   $("#prediction").textContent = !scores ? waiting :
-    best < settings.threshold ? "Uncertain" : settings.labels[scores.indexOf(best)];
+    best < EXPRESSION_CONFIG.threshold ? "Uncertain" : settings.labels[scores.indexOf(best)];
   $("#detail").textContent = scores ?
-    (best < settings.threshold ? "Closest match: " + settings.labels[scores.indexOf(best)] + " · " : "Top score ") +
+    (best < EXPRESSION_CONFIG.threshold ? "Closest match: " + settings.labels[scores.indexOf(best)] + " · " : "Top score ") +
       (best * 100).toFixed(1) + "%" :
     "Scores will appear here.";
   document.querySelectorAll(".row").forEach((row, i) => {

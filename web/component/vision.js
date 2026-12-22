@@ -1,15 +1,47 @@
-// Both checkpoints use FER-2013 label order, but different input sizes and ranges.
-function expressionComponents(tf, original, mini, gray) {
+// FER-2013 validation-selected inference parameters. Keep these shared by UI and benchmark.
+const EXPRESSION_CONFIG = Object.freeze({
+  miniFolder: "mini",
+  cropFraction: 0.04,
+  cropWeight: 0.5,
+  customWeight: 0.1,
+  flipCustom: true,
+  temperature: 1.0,
+  threshold: 0.44
+});
+
+function flipAverage(tf, model, input) {
+  const batch = input.shape[0];
+  const predictions = model.predict(tf.concat([input, input.reverse(2)], 0));
+  const original = predictions.slice([0, 0], [batch, 7]);
+  const mirrored = predictions.slice([batch, 0], [batch, 7]);
+  return {original, average: original.add(mirrored).mul(0.5)};
+}
+
+// Both checkpoints use FER-2013 labels but different input sizes and ranges.
+function expressionComponents(tf, original, mini, gray, config = EXPRESSION_CONFIG) {
   return tf.tidy(() => {
-    const input = size => tf.image.resizeBilinear(gray, [size, size], false, true);
-    const small = input(48).div(255);
-    const large = input(64).div(127.5).sub(1);
-    const both = tf.concat([large, large.reverse(2)], 0);
-    const scores = mini.predict(both);
-    const batch = gray.shape[0];
-    const average = scores.slice([0, 0], [batch, 7]).add(scores.slice([batch, 0], [batch, 7])).mul(0.5);
-    const custom = original.predict(small);
-    return {original: custom, mini: average, combined: average.mul(0.9).add(custom.mul(0.1))};
+    const resize = (image, size) => tf.image.resizeBilinear(image, [size, size], false, true);
+    const small = resize(gray, 48).div(255);
+    const large = resize(gray, 64).div(127.5).sub(1);
+    const baseMini = flipAverage(tf, mini, large).average;
+    const custom = config.flipCustom ? flipAverage(tf, original, small) :
+      {original: original.predict(small)};
+    let miniScores = baseMini;
+    if (config.cropWeight > 0) {
+      const margin = Math.round(Math.min(gray.shape[1], gray.shape[2]) * config.cropFraction);
+      if (margin > 0) {
+        const crop = gray.slice([0, margin, margin, 0],
+          [gray.shape[0], gray.shape[1]-2*margin, gray.shape[2]-2*margin, gray.shape[3]]);
+        const cropped = flipAverage(tf, mini, resize(crop, 64).div(127.5).sub(1)).average;
+        miniScores = baseMini.mul(1-config.cropWeight).add(cropped.mul(config.cropWeight));
+      }
+    }
+    const combined = miniScores.mul(1-config.customWeight)
+      .add((custom.average || custom.original).mul(config.customWeight));
+    // Temperature scaling changes score calibration, not the highest-scoring class.
+    const scaled = config.temperature === 1 ? combined :
+      tf.pow(combined.clipByValue(1e-9, 1), 1/config.temperature);
+    return {original: custom.original, mini: baseMini, combined: scaled.div(scaled.sum(1, true))};
   });
 }
 
@@ -53,4 +85,4 @@ function faceBox(face, area, width, height) {
   };
 }
 
-if (typeof module !== "undefined") module.exports = {expressionScores, expressionComponents, boxIoU, searchAreas, faceBox};
+if (typeof module !== "undefined") module.exports = {EXPRESSION_CONFIG, expressionScores, expressionComponents, boxIoU, searchAreas, faceBox};

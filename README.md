@@ -17,29 +17,36 @@ For Community Cloud, select `main` and `web/streamlit_app.py`. Choose **Try samp
 
 The browser uses BlazeFace and preserves the aspect ratio of the frame. It searches a closer view if the first pass fails. The green box shows which face is being classified. The camera preview runs independently of the prediction loop.
 
-The web classifier combines a 48×48 custom CNN (10%) with pretrained [mini-XCEPTION](https://github.com/oarriaga/face_classification) (90%). It averages mini-XCEPTION scores from a 64×64 crop and its mirror. The original mixture was chosen on FER-2013 PublicTest using log loss. Both models follow the same seven-label order. The bundled custom checkpoint is the older Sequential CNN; training now produces a regularized Functional CNN. Use the export command below to replace the web custom checkpoint after training. The pretrained model and its 90% weight stay unchanged.
+The web classifier combines a 48×48 custom CNN (10%) with pretrained [mini-XCEPTION](https://github.com/oarriaga/face_classification) (90%). The custom CNN uses the original crop and its mirror. Mini-XCEPTION uses the original crop, a mildly zoomed-in crop (4% removed from each edge), and both mirrored versions. The web app averages these predictions and labels scores below 44% as uncertain. The desktop pipeline remains separate.
 
-### Historical expression benchmark
+### Verified FER-2013 expression benchmark
 
-Previously reported results for the bundled checkpoints, not a new or independently reproduced measurement. Measured on the 3,589 already-cropped FER-2013 PrivateTest images, using a 45% threshold in both versions.
+The deployed inference rule was selected on the 3,589 PublicTest images and compared with the previous rule on the 3,589 PrivateTest images.
 
-| Web classifier | Top-1 accuracy | Predictions marked uncertain | Accuracy among accepted predictions |
-| --- | ---: | ---: | ---: |
-| Original CNN | 43.5% | 54.5% | 59.4% |
-| Combined models | 67.2% | 20.5% | 74.8% |
+| PrivateTest metric | Previous ensemble | Updated ensemble |
+| --- | ---: | ---: |
+| Top-1 accuracy (all cropped faces) | 67.23% | **67.90%** |
+| Macro F1 | 65.12% | **66.04%** |
+| Accuracy among accepted predictions | 74.77% | **75.32%** |
+| Coverage (predictions accepted) | 79.52% | 79.72% |
 
-Top-1 accuracy counts the highest-scoring label on every image before thresholding. These results exclude face detection, camera quality and temporal smoothing. The external checkpoint's training data may overlap FER-2013; its exact training split has not been verified. The test numbers are not evidence of fully independent generalization. Real-world performance can differ. The threshold is a score cutoff, not a calibrated probability of correctness.
+The improvement is modest: 24 more correct labels, and the paired exact McNemar test gives p = 0.079. This comparison does not establish a statistically significant improvement at the 5% level. Some classes improve and others do not. The threshold is a score cutoff, not a probability of being correct. The benchmark excludes face detection, camera quality and live smoothing; the external checkpoint's training data may overlap FER-2013. See [validation details and class results](docs/accuracy-validation.md).
 
-To reproduce measurements for the currently installed web checkpoints, put the FER-2013 CSV in `data/fer2013.csv` and run (Node.js 20+):
+To reproduce measurements using the currently deployed TensorFlow.js inference rule, put the FER-2013 CSV in `data/fer2013.csv` and run (Node.js 20+):
 
 ```bash
-node tools/benchmark_web.js data/fer2013.csv PublicTest 0.45
-node tools/benchmark_web.js data/fer2013.csv PrivateTest 0.45
+node tools/benchmark_web.js data/fer2013.csv PublicTest
+node tools/benchmark_web.js data/fer2013.csv PrivateTest
 ```
 
-The script uses the same TensorFlow.js model files, preprocessing functions, flip averaging and 10/90 mixture as the web classifier. It reports the custom model, mini-XCEPTION and ensemble separately, including accuracy, macro F1, log loss, uncertainty rate, accepted-prediction accuracy and a confusion matrix. It also records SHA-256 fingerprints of the dataset and model files. It uses the already-cropped 48×48 images directly; camera detection, crop quality and live smoothing are not included. Exact values may differ from the historical measurement because its full procedure was not recorded.
+For a faster CPU-based validation sweep and locked-config evaluation of the same model weights, use the desktop environment:
 
-Use PublicTest to compare confidence thresholds or model choices, select them before looking at PrivateTest, and then run PrivateTest once for the fixed configuration. A separate independently sourced test set would be needed to rule out overlap with external checkpoint training data. Rerun the benchmark after replacing either model; do not reuse historical numbers.
+```bash
+python tools/tune_web.py --split PublicTest --report outputs/web_validation.json
+python tools/tune_web.py --split PrivateTest --report outputs/web_test.json
+```
+
+Choose configuration and threshold using PublicTest only. Do not tune using PrivateTest results. Rerun the benchmark after replacing either checkpoint. Independent real-world validation is still necessary, particularly for ambiguous expressions.
 
 ## Desktop pipeline
 
@@ -163,7 +170,7 @@ The training pipeline uses class-balanced weights, label smoothing, early stoppi
 ```bash
 python tools/export_web.py models/emotion_model.keras
 node --test tests/vision.test.js
-node tools/benchmark_web.js data/fer2013.csv PublicTest 0.45
+node tools/benchmark_web.js data/fer2013.csv PublicTest
 ```
 
 The exporter supports this project's Functional Keras checkpoint and the older Sequential Keras 2 checkpoint, including legacy HDF5. The output replaces `web/component/expression/model.json` and `weights.bin`; save a copy of your current web checkpoint first if needed. Use `--output path/to/staging` to export without replacing the bundled model. The mini-XCEPTION component is not overwritten. This updates the 10% custom contribution to the web ensemble; it does not train mini-XCEPTION or establish improved accuracy.

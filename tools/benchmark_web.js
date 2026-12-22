@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const readline = require("node:readline");
 const tf = require("../web/component/vendor/tf.min.js");
-const {expressionComponents} = require("../web/component/vision.js");
+const {expressionComponents, EXPRESSION_CONFIG} = require("../web/component/vision.js");
 const {loadWebModel} = require("./load_web_model");
 
 const labels = ["Angry", "Disgust", "Fear", "Happy", "Sad", "Surprise", "Neutral"];
@@ -64,7 +64,7 @@ async function sha256(file) {
   return hash.digest("hex");
 }
 
-async function benchmark(csvPath, split = "PublicTest", threshold = 0.45) {
+async function benchmark(csvPath, split = "PublicTest", threshold = EXPRESSION_CONFIG.threshold) {
   if (!["PublicTest", "PrivateTest"].includes(split)) throw new Error("Use PublicTest or PrivateTest");
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error("Threshold must be in [0, 1]");
   const component = path.join(__dirname, "../web/component");
@@ -89,7 +89,7 @@ async function benchmark(csvPath, split = "PublicTest", threshold = 0.45) {
   }
   try {
     original = await loadWebModel(tf, path.join(component, "expression"));
-    mini = await loadWebModel(tf, path.join(component, "mini"));
+    mini = await loadWebModel(tf, path.join(component, EXPRESSION_CONFIG.miniFolder));
     const lines = readline.createInterface({input: fs.createReadStream(csvPath), crlfDelay: Infinity});
     let columns;
     for await (const line of lines) {
@@ -107,12 +107,12 @@ async function benchmark(csvPath, split = "PublicTest", threshold = 0.45) {
     }
     await flush();
     const artifactHashes = {};
-    for (const folder of ["expression", "mini"]) {
+    for (const folder of ["expression", EXPRESSION_CONFIG.miniFolder]) {
       for (const file of ["model.json", "weights.bin"]) {
         artifactHashes[`${folder}/${file}`] = await sha256(path.join(component, folder, file));
       }
     }
-    return {split, threshold, labels, datasetSha256: await sha256(csvPath), artifactSha256: artifactHashes,
+    return {split, threshold, labels, expressionConfig: EXPRESSION_CONFIG, datasetSha256: await sha256(csvPath), artifactSha256: artifactHashes,
       models: Object.fromEntries(Object.entries(results).map(([k,s]) => [k,summarize(s)]))};
   } finally {
     original?.dispose();
@@ -122,7 +122,7 @@ async function benchmark(csvPath, split = "PublicTest", threshold = 0.45) {
 
 if (require.main === module) {
   benchmark(process.argv[2] || "data/fer2013.csv", process.argv[3] || "PublicTest",
-    process.argv[4] === undefined ? 0.45 : Number(process.argv[4]))
+    process.argv[4] === undefined ? EXPRESSION_CONFIG.threshold : Number(process.argv[4]))
     .then(result => console.log(JSON.stringify(result, null, 2)))
     .catch(error => { console.error(error.message); process.exitCode = 1; });
 }
