@@ -65,6 +65,9 @@ async function initialize() {
 }
 
 function display(scores, waiting = "Waiting for a face") {
+  if (scores && (scores.length !== settings.labels.length || scores.some(p => !Number.isFinite(p) || p < 0))) {
+    throw new Error("Invalid model probabilities");
+  }
   const best = scores ? Math.max(...scores) : 0;
   $("#prediction").textContent = !scores ? waiting :
     best < settings.threshold ? "Uncertain" : settings.labels[scores.indexOf(best)];
@@ -159,7 +162,7 @@ async function analyze(source, title, id) {
       try { scores = Array.from(await prediction.data()); }
       finally { prediction.dispose(); }
       if (id !== generation) return;
-      if (live && previous && Math.hypot(box.left - previous.left, box.top - previous.top) < box.size / 3) {
+      if (live && previous && boxIoU(box, previous) >= 0.3) {
         scores = scores.map((p, i) => settings.alpha * p + (1-settings.alpha) * previous.scores[i]);
       }
       previous = { ...box, scores };

@@ -8,6 +8,10 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      TF_CPP_MIN_LOG_LEVEL: "2"
+      TF_NUM_INTRAOP_THREADS: "2"
+      TF_NUM_INTEROP_THREADS: "2"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -17,11 +21,24 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install test dependencies
-        run: pip install numpy==1.26.4 opencv-python==4.9.0.80 pandas==2.2.0
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
 
-      - name: Run unit tests
+      - name: Install test dependencies
+        run: pip install tensorflow-cpu==2.15.0 numpy==1.26.4 opencv-python-headless==4.9.0.80 pandas==2.2.0
+
+      - name: Run Python unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Compile source files
-        run: python -m compileall -q src
+      - name: Run browser model unit tests
+        run: node --test tests/vision.test.js
+
+      - name: Verify newly trained Keras export parity
+        run: python tests/export_parity.py
+
+      - name: Compile source files and check browser scripts
+        run: |
+          python -m compileall -q src tools tests web/streamlit_app.py
+          node --check web/component/app.js

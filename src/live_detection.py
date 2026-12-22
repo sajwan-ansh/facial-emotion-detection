@@ -6,6 +6,7 @@ from config import DEFAULT_MIN_CONFIDENCE, DEFAULT_SMOOTHING_ALPHA, DEFAULT_SMOO
 from face_detector import HaarFaceDetector
 from inference import load_model, predict_face, prediction_from_probabilities
 from smoothing import PredictionSmoother
+from tracking import FaceTracker
 
 
 def main():
@@ -17,6 +18,10 @@ def main():
     parser.add_argument("--camera", type=int, default=0)
     args = parser.parse_args()
 
+    if not 0 <= args.min_confidence <= 1:
+        parser.error("min_confidence must be in [0, 1]")
+    # Validate smoothing arguments before opening the camera.
+    PredictionSmoother(len(EMOTIONS), args.smoothing_alpha, args.smoothing_window)
     model = load_model(args.model_path)
     detector = HaarFaceDetector()
     cap = cv2.VideoCapture(args.camera)
@@ -24,6 +29,7 @@ def main():
         raise RuntimeError("Could not open webcam")
 
     smoothers = {}
+    tracker = FaceTracker()
     try:
         while True:
             ok, frame = cap.read()
@@ -31,10 +37,11 @@ def main():
                 break
             faces, gray = detector.detect(frame)
             active = set()
-            for x, y, w, h in faces:
-                key = (round((x + w / 2) / 40), round((y + h / 2) / 40))
+            for key, (x, y, w, h) in tracker.update(faces):
                 active.add(key)
-                smoother = smoothers.setdefault(key, PredictionSmoother(len(EMOTIONS), args.smoothing_alpha, args.smoothing_window))
+                if key not in smoothers:
+                    smoothers[key] = PredictionSmoother(len(EMOTIONS), args.smoothing_alpha, args.smoothing_window)
+                smoother = smoothers[key]
                 probabilities = smoother.update(predict_face(model, gray[y:y+h, x:x+w]))
                 label, confidence, _ = prediction_from_probabilities(probabilities, args.min_confidence)
                 text = f"{label} {confidence:.0%}"
